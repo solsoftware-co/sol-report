@@ -4,6 +4,7 @@ import type { Env } from "../../src/types/index.js";
 export function testEnv(overrides: Partial<Env> = {}): Env {
   return {
     ENVIRONMENT: "development",
+    SOL_API_KEY: "test-sol-api-key",
     SOL_API: {
       fetch: async () =>
         Response.json(
