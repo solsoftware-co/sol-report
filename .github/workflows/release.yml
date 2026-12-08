@@ -85,7 +85,16 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --env staging --var APP_VERSION:${{ needs.release.outputs.version }}
-      # No Worker secrets yet — SOL_API_KEY arrives with phase 2.
+      # Same as sol-integrate. Nothing calls staging (it only runs at 00:00
+      # UTC), so setting the secret just after the deploy can't race a request.
+      - name: Set staging secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SOL_API_KEY: ${{ secrets.SOL_API_KEY_STAGING }}
+        run: |
+          if [ -z "$SOL_API_KEY" ]; then echo "::error::SOL_API_KEY_STAGING secret is not set"; exit 1; fi
+          printf '%s' "$SOL_API_KEY" | npx wrangler secret put SOL_API_KEY --env staging
 
   # Gated by the "production" GitHub Environment — requires manual approval
   # (Settings → Environments → production) before this job starts. Depends
@@ -110,3 +119,11 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --env production --var APP_VERSION:${{ needs.release.outputs.version }}
+      - name: Set production secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SOL_API_KEY: ${{ secrets.SOL_API_KEY_PRODUCTION }}
+        run: |
+          if [ -z "$SOL_API_KEY" ]; then echo "::error::SOL_API_KEY_PRODUCTION secret is not set"; exit 1; fi
+          printf '%s' "$SOL_API_KEY" | npx wrangler secret put SOL_API_KEY --env production
