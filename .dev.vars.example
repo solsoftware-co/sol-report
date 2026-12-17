@@ -1,1 +1,3 @@
 ENVIRONMENT=development
+# sol-api's key for the sol-api you're bound to (local wrangler dev: its .dev.vars API_KEY)
+SOL_API_KEY=dev-local-key

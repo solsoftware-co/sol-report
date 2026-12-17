@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Status
 
-**Phase 1 of 8: scaffold.** Ticket: https://linear.app/sol-software/issue/SOL-12. Design and the phase-by-phase plan: `sol-brain/sol-report/` (Obsidian vault), especially `02-architecture.md`, `03-implementation-plan.md` and `04-contract-analytics-report.md`. What exists today: `/health`, a daily cron tick that only logs, and a `ReportWorkflow` that only logs. The next phase (2) makes the tick find due reports and start sleeping Workflows.
+**Phase 2 of 8: scheduler.** Ticket: https://linear.app/sol-software/issue/SOL-12. Design and the phase-by-phase plan: `sol-brain/sol-report/` (Obsidian vault), especially `02-architecture.md`, `03-implementation-plan.md` and `04-contract-analytics-report.md`. What exists today: `/health`; a daily tick that finds every report due in its window and starts one `ReportWorkflow` per occurrence; and a `ReportWorkflow` that sleeps until the send time, re-checks the report, and logs. Nothing fetches GA4 or sends email yet. The next phase (3) adds the lookback periods and the GA4 client.
 
 ## Role
 
@@ -39,7 +39,7 @@ npm run deploy     # deploy to Cloudflare Workers
 - **Previews:** `.github/workflows/pr.yml` deploys one on every same-repo PR (fork PRs are skipped because they get no secrets). It names both the Worker and its workflow per PR by rewriting `wrangler.toml` in the runner's checkout. `cleanup.yml` deletes both when the PR closes; the workflow needs a Cloudflare API call, since wrangler 3 has no `workflows delete`.
 - **Staging and production:** staging deploys from `release.yml` on every merge to `main`. Production is the same workflow's `deploy-production` job, gated behind the `production` GitHub Environment (required reviewer).
 
-GitHub secrets required: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `RELEASE_TOKEN`. No Worker secrets yet. `SOL_API_KEY` arrives with phase 2. At that point the preview deploy must switch to sol-integrate's deploy → `secret bulk` → redeploy sequence, so code and secrets go live together.
+GitHub secrets required: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `RELEASE_TOKEN`, and sol-api's keys `SOL_API_KEY_DEV` (previews, which bind sol-api-dev), `SOL_API_KEY_STAGING` and `SOL_API_KEY_PRODUCTION` (the same values sol-integrate uses). CI sets each as the Worker secret `SOL_API_KEY`: previews through sol-integrate's deploy → `secret bulk` → redeploy sequence, so code and secrets go live together; staging and production with `secret put` after the deploy. Locally, put `SOL_API_KEY` in `.dev.vars` (see `.dev.vars.example`).
 
 Not bound yet: `SOL_NOTIFY` (phase 6) and the `REPORTS` R2 bucket (phase 5). R2 still has to be enabled on the Cloudflare account; the planned buckets are `sol-reports-preview`, `sol-reports-staging` and `sol-reports`, shared with sol-notify's SOL-55.
 
@@ -53,9 +53,16 @@ Not bound yet: `SOL_NOTIFY` (phase 6) and the `REPORTS` R2 bucket (phase 5). R2 
 src/
 ├── index.ts               # exports { fetch (/health), scheduled } and ReportWorkflow
 ├── routes/health.ts       # GET /health
-├── scheduler/tick.ts      # runTick(): the daily tick
-├── workflows/report.ts    # ReportWorkflow (one instance per report occurrence)
+├── scheduler/
+│   ├── tick.ts            # runTick(): list reports, find due occurrences, start Workflows
+│   ├── due-occurrences.ts # pure: reports + window -> occurrences; re-validates each report
+│   └── business-days.ts   # the old service's holiday calendar (as is) + rollToBusinessDay
+├── workflows/
+│   ├── report.ts          # ReportWorkflow (one instance per report occurrence)
+│   └── recheck.ts         # after waking: still enabled, unchanged, unsent, client active?
 ├── lib/
+│   ├── cron.ts            # croner, pinned, with the same options as sol-api (SOL-56)
+│   ├── sol-api.ts         # typed client over SOL_API (X-API-Key)
 │   ├── environment.ts     # ENVIRONMENT enum
 │   ├── log-context.ts     # environment, traceId, analyticsReportId on every log line
 │   └── logger.ts          # structured JSON logger with key/token/secret redaction
@@ -70,4 +77,8 @@ tests/
 - **The unit tests don't load `wrangler.toml`.** `@cloudflare/vitest-pool-workers` 0.5.x (matching wrangler 3) can't run Workflows and refuses to start with the `REPORT_WORKFLOW` binding. This is the same as sol-gate. Tests pass their own env (`tests/unit/helpers.ts`). Keep the miniflare compatibility settings in `vitest.config.ts` in sync with `wrangler.toml`.
 - **`scheduled()` awaits the tick** (no `waitUntil`), so a tick that throws shows as a failed cron run. A failed tick loses that day's reports.
 - **Workflow code outside `step.do()` re-runs whenever an instance resumes**, so keep it deterministic: no I/O, no randomness, no `Date.now()`. Step names must be unique and stable per instance. Never return image/file bytes from a step: upload to R2 inside the step and return the key.
+- **croner's version and options must match sol-api's** (`src/lib/cron.ts` in both repos): sol-api validates a cron with them and sol-report schedules with them. Bump both repos together. Decision note: `sol-brain/sol-report/decisions/decision-cron-library.md`.
+- **Everything is keyed on the original occurrence**, never the send time: the Workflow instance ID (`<reportId>_<YYYYMMDDHHmm UTC>`), the lookback, and (from phase 6) the idempotency key. A weekend or holiday send only moves `sendAt` (next business day, same local time, for every report).
+- **Workflows are started one at a time**, not with `createBatch`: a batch throws if any ID exists, and an existing ID is the normal case on a retried tick. "Already exists" is detected by `get()`ing the instance, not by matching the error text.
+- **The logger redacts any field whose name contains "key"** (and token/secret/password/authorization), so don't log under names like `idempotencyKey`.
 - **No dedicated types files.** A type lives in the file that owns the concept (e.g. `ReportParams` in `workflows/report.ts`). `types/index.ts` holds only `Env`.

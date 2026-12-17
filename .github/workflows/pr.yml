@@ -62,11 +62,38 @@ jobs:
           sed -i 's/^name = "sol-report-run-preview"$/name = "'"$WORKFLOW_NAME"'"/' wrangler.toml
           grep -q "^name = \"$WORKER_NAME\"$" wrangler.toml || { echo "::error::failed to set [env.preview] name"; exit 1; }
           grep -q "^name = \"$WORKFLOW_NAME\"$" wrangler.toml || { echo "::error::failed to set [env.preview] workflow name"; exit 1; }
-      # No Worker secrets yet (SOL_API_KEY arrives with phase 2), so one
-      # deploy is enough. Once secrets exist, switch to sol-integrate's
-      # deploy → secret bulk → redeploy sequence so code and secrets go live
-      # together.
-      - name: Deploy preview worker
+      # Code and secrets must go live together (same as sol-integrate):
+      # every secret change is its own new Worker version, and /health (which
+      # needs no secrets) can't tell them apart. wrangler 3 can't deploy code
+      # and secrets atomically, so instead:
+      #   1. deploy — only there to guarantee the Worker exists (first run
+      #      of a PR), since secrets can't be set on a Worker that doesn't;
+      #   2. upload every secret as ONE new version (secret bulk);
+      #   3. deploy again, tagged with an APP_VERSION unique to this run —
+      #      secrets persist across deploys, so this version has all of them;
+      #   4. wait until /health reports exactly that APP_VERSION.
+      - name: Deploy preview worker (ensure it exists)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --env preview
+      # Previews bind sol-api-dev, so they use dev's key.
+      - name: Set preview worker secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SOL_API_KEY: ${{ secrets.SOL_API_KEY_DEV }}
+        run: |
+          if [ -z "$SOL_API_KEY" ]; then echo "::error::SOL_API_KEY_DEV secret is not set"; exit 1; fi
+          secrets_file="$RUNNER_TEMP/preview-secrets.json"
+          node -e '
+            const keys = ["SOL_API_KEY"];
+            process.stdout.write(JSON.stringify(Object.fromEntries(keys.map((k) => [k, process.env[k]]))));
+          ' > "$secrets_file"
+          npx wrangler secret bulk "$secrets_file" --name $WORKER_NAME
+          rm -f "$secrets_file"
+      - name: Deploy preview worker (final version)
         id: deploy
         uses: cloudflare/wrangler-action@v3
         with:
