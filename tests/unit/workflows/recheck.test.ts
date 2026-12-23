@@ -47,7 +47,7 @@ function config(opts: { report?: Response; client?: Response } = {}, paths: stri
 describe("recheckReport", () => {
   it("sends when the report is enabled, unchanged and unsent, and the client is active", async () => {
     const paths: string[] = [];
-    expect(await recheckReport(config({}, paths), params)).toEqual({ send: true });
+    expect(await recheckReport(config({}, paths), params)).toEqual({ send: true, report });
     expect(paths).toEqual([`/v1/clients/sol/analytics-reports/${ID}`, "/v1/clients/sol"]);
   });
 
@@ -76,9 +76,9 @@ describe("recheckReport", () => {
       });
     }
     // An earlier run doesn't stop it.
-    expect(await recheckReport(config({ report: ok({ ...report, lastRunAt: "2026-12-01T15:00:00Z" }) }), params)).toEqual({
-      send: true,
-    });
+    expect(
+      (await recheckReport(config({ report: ok({ ...report, lastRunAt: "2026-12-01T15:00:00Z" }) }), params)).send
+    ).toBe(true);
   });
 
   it("stops when the client is inactive or gone (sol-api answers 404 for both)", async () => {

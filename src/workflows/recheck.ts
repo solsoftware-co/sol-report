@@ -1,7 +1,8 @@
-import { getActiveClient, getAnalyticsReport, SolApiNotFoundError, type SolApiConfig } from "../lib/sol-api.js";
+import { getActiveClient, getAnalyticsReport, SolApiNotFoundError, type AnalyticsReport, type SolApiConfig } from "../lib/sol-api.js";
 import type { ReportParams } from "./report.js";
 
-export type RecheckResult = { send: true } | { send: false; reason: string };
+/** On `send: true`, the report as it is now: the later steps use its site, not the tick's copy. */
+export type RecheckResult = { send: true; report: AnalyticsReport } | { send: false; reason: string };
 
 /**
  * Run after the Workflow wakes, since it may have slept for days: is this
@@ -34,5 +35,5 @@ export async function recheckReport(config: SolApiConfig, params: ReportParams):
     if (err instanceof SolApiNotFoundError) return { send: false, reason: "client is inactive or gone" };
     throw err;
   }
-  return { send: true };
+  return { send: true, report };
 }
