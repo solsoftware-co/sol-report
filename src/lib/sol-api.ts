@@ -3,6 +3,7 @@
 // has no database: report config, clients and (later) GA4 credentials and
 // channels all live behind sol-api.
 
+import type { GoogleServiceAccount } from "./google-auth.js";
 import { traceHeaders } from "./log-context.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -103,4 +104,23 @@ export function getAnalyticsReport(config: SolApiConfig, clientId: string, repor
  */
 export function getActiveClient(config: SolApiConfig, clientId: string): Promise<{ id: string; active: boolean }> {
   return solApiFetch(config, `/v1/clients/${encodeURIComponent(clientId)}`);
+}
+
+/** A client's site, with the Google service account that reads its GA4 when it has one. */
+export interface SiteWithServiceAccount {
+  id: string;
+  clientId: string;
+  name: string;
+  domain: string | null;
+  ga4PropertyId: string | null;
+  ga4ServiceAccountId: string | null;
+  /** Present only when the site has a service account. Never log it or return it from a Workflow step. */
+  googleServiceAccount?: GoogleServiceAccount;
+}
+
+export function getSiteWithServiceAccount(config: SolApiConfig, clientId: string, siteId: string): Promise<SiteWithServiceAccount> {
+  return solApiFetch(
+    config,
+    `/v1/clients/${encodeURIComponent(clientId)}/sites/${encodeURIComponent(siteId)}?include=googleServiceAccount`
+  );
 }

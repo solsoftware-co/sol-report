@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Status
 
-**Phase 2 of 8: scheduler.** Ticket: https://linear.app/sol-software/issue/SOL-12. Design and the phase-by-phase plan: `sol-brain/sol-report/` (Obsidian vault), especially `02-architecture.md`, `03-implementation-plan.md` and `04-contract-analytics-report.md`. What exists today: `/health`; a daily tick that finds every report due in its window and starts one `ReportWorkflow` per occurrence; and a `ReportWorkflow` that sleeps until the send time, re-checks the report, and logs. Nothing fetches GA4 or sends email yet. The next phase (3) adds the lookback periods and the GA4 client.
+**Phase 3 of 8: periods + GA4.** Ticket: https://linear.app/sol-software/issue/SOL-12. Design and the phase-by-phase plan: `sol-brain/sol-report/` (Obsidian vault), especially `02-architecture.md`, `03-implementation-plan.md` and `04-contract-analytics-report.md`. What exists today: `/health`; a daily tick that finds every report due in its window and starts one `ReportWorkflow` per occurrence; and a `ReportWorkflow` that sleeps until the send time, re-checks the report, resolves its lookback period, fetches the numbers from GA4, and logs a summary. Nothing is built or sent yet. The next phase (4) turns the GA4 numbers into the `analytics_report` email fields.
 
 ## Role
 
@@ -59,10 +59,15 @@ src/
 │   └── business-days.ts   # the old service's holiday calendar (as is) + rollToBusinessDay
 ├── workflows/
 │   ├── report.ts          # ReportWorkflow (one instance per report occurrence)
-│   └── recheck.ts         # after waking: still enabled, unchanged, unsent, client active?
+│   ├── recheck.ts         # after waking: still enabled, unchanged, unsent, client active?
+│   └── fetch-analytics.ts # the "fetch GA4" step: site + credentials from sol-api, then GA4
+├── report/
+│   ├── periods.ts         # lookback -> current + 3 prior date ranges, and row limits
+│   └── ga4.ts             # GA4 Data API (REST, batchRunReports) with readable errors
 ├── lib/
 │   ├── cron.ts            # croner, pinned, with the same options as sol-api (SOL-56)
 │   ├── sol-api.ts         # typed client over SOL_API (X-API-Key)
+│   ├── google-auth.ts     # service-account JWT -> access token (ported from sol-integrate)
 │   ├── environment.ts     # ENVIRONMENT enum
 │   ├── log-context.ts     # environment, traceId, analyticsReportId on every log line
 │   └── logger.ts          # structured JSON logger with key/token/secret redaction
@@ -80,5 +85,8 @@ tests/
 - **croner's version and options must match sol-api's** (`src/lib/cron.ts` in both repos): sol-api validates a cron with them and sol-report schedules with them. Bump both repos together. Decision note: `sol-brain/sol-report/decisions/decision-cron-library.md`.
 - **Everything is keyed on the original occurrence**, never the send time: the Workflow instance ID (`<reportId>_<YYYYMMDDHHmm UTC>`), the lookback, and (from phase 6) the idempotency key. A weekend or holiday send only moves `sendAt` (next business day, same local time, for every report).
 - **Workflows are started one at a time**, not with `createBatch`: a batch throws if any ID exists, and an existing ID is the normal case on a retried tick. "Already exists" is detected by `get()`ing the instance, not by matching the error text.
+- **Lookback periods come from the scheduled occurrence date** in the client's local calendar, never the send date (`report/periods.ts`; decision note `sol-brain/sol-report/decisions/decision-lookback-periods.md`).
+- **Credentials never leave the step that uses them.** The site's service account key and the Google access token are fetched and used inside the "fetch GA4" step; a step's result is stored, so it returns only the numbers.
+- **A permanent Google error (4xx other than 429, or a malformed key) fails the step with `NonRetryableError`** and its readable reason, instead of retrying a settings problem. A site with no GA4 property or service account is *skipped* (logged), not an error.
 - **The logger redacts any field whose name contains "key"** (and token/secret/password/authorization), so don't log under names like `idempotencyKey`.
 - **No dedicated types files.** A type lives in the file that owns the concept (e.g. `ReportParams` in `workflows/report.ts`). `types/index.ts` holds only `Env`.
