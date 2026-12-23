@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/solsoftware-co/sol-report/compare/v1.1.0...v1.2.0) (2026-12-23)
+
+
+### Features
+
+* resolve lookback periods and fetch GA4 in the report workflow (SOL-12) ([debedac](https://github.com/solsoftware-co/sol-report/commit/debedac18fc6cee2a35dc0bf6eb2bafad2c3fb64))
+
 # [1.1.0](https://github.com/solsoftware-co/sol-report/compare/v1.0.0...v1.1.0) (2026-12-17)
 
 
